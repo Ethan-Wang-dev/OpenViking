@@ -37,7 +37,7 @@ Saves a named Compile configuration (and optional schedule) and creates `to` if 
 | `to` | Body | string | Yes | `—` | Writable output directory URI disjoint from `from` |
 | `skill` | Body | string | Yes | `—` | Readable Skill directory or `SKILL.md` URI |
 | `instruction` | Body | string \| null | No | `null` | Extra prompt instructions (`null` uses Skill default) |
-| `args` | Body | object | No | `null` | Runtime args; `owner_user_id` is GLOBAL-only (`403` for users); `auto_update` / `update_schedule` (`frequency`: `"daily"`\|`"weekly"`\|`"hourly"`, `Asia/Shanghai`, `interval_hours` 1–23 required for `hourly`, optional `weekday` 1–7, `hour` 0–23, `minute` 0–59) require `compile_api.scheduler_enabled=true` and Redis CacheRuntime |
+| `args` | Body | object | No | `null` | Runtime args; `owner_user_id` is GLOBAL-only (`403` for users); `auto_update` / `update_schedule` (`frequency`: `"daily"`\|`"weekly"`, `Asia/Shanghai`, optional `weekday` 1–7, `hour` 0–23, `minute` 0–59) require `compile_api.scheduler_enabled=true` and Redis CacheRuntime |
 
 **Request**
 
@@ -69,7 +69,7 @@ curl -X POST http://localhost:1933/api/v1/compile/create \
 }
 ```
 
-**Response fields**: Returns `200 OK` with normalized `result.compile_name`. Schedule controls are stored separately from Runtime `args`. For `daily` and `weekly`, supplying only `frequency` assigns a fixed time between `00:00` and `03:59` (`Asia/Shanghai`). For `hourly`, `interval_hours` sets the interval in hours (1–23). If `minute` is omitted, the server randomly assigns a fixed minute (0–59).
+**Response fields**: Returns `200 OK` with normalized `result.compile_name`. Schedule controls are stored separately from Runtime `args`; supplying only `frequency` assigns a fixed time between `00:00` and `03:59` (`Asia/Shanghai`).
 **SDK**: Python `client.create_compile_task(from_uris, to, skill, compile_name=..., options=...)` · TypeScript `client.createCompileTask(input)` · Go `client.CreateCompileTask(ctx, compileName, input)`
 
 ### Trigger Compile Run
@@ -170,22 +170,20 @@ curl "http://localhost:1933/api/v1/compile/config?compile_name=research-summary"
     },
     "task_first_create_time": 1770000000.0,
     "last_run_time": 1770003600.0,
-    "last_task_id": "cmp_0123456789abcdef",
-    "last_task_status": "completed",
     "last_triggered_slot": null,
     "next_triggered_slot": "2026-08-02T10:00+08:00"
   }
 }
 ```
 
-**Response fields**: `task_first_create_time` is fixed on creation; `last_run_time` tracks the newest accepted run; `last_task_id` and `last_task_status` are the ID and status of that run (status values are `queued` / `running` / `committing` / `completed` / `failed` / `cancelled`; each is `null` before the first run or if missing from a legacy configuration); `last_triggered_slot` / `next_triggered_slot` apply to scheduled runs only (`next_triggered_slot` is `null` when disabled). Returns `404 NOT_FOUND` if absent.
+**Response fields**: `task_first_create_time` is fixed on creation; `last_run_time` tracks the newest accepted run; `last_triggered_slot` / `next_triggered_slot` apply to scheduled runs only (`next_triggered_slot` is `null` when disabled). Returns `404 NOT_FOUND` if absent.
 **SDK**: HTTP only.
 
 ### Update Compile Configuration
 
 `POST /api/v1/compile/config/update` · Auth: `Owner or saved executor`
 
-Replaces mutable settings for an existing configuration without starting a run or resetting `task_first_create_time`, `last_run_time`, `last_task_id`, or `last_task_status`. Keeping `from`, `to`, and `skill` unchanged skips directory permission revalidation.
+Replaces mutable settings for an existing configuration without starting a run or resetting `task_first_create_time` / `last_run_time`. Keeping `from`, `to`, and `skill` unchanged skips directory permission revalidation.
 
 **Incremental baseline**
 
@@ -204,7 +202,7 @@ Replaces mutable settings for an existing configuration without starting a run o
 | `to` | Body | string \| null | No | Saved `to` | New output directory (`null`/omitted preserves saved `to`) |
 | `instruction` | Body | string \| null | No | `null` | Replaces saved instructions |
 | `args` | Body | object \| null | No | `null` | Runtime args (must not include `auto_update`/`update_schedule`; redacted private subtrees persist unless that subtree changes) |
-| `update_schedule` | Body | object \| null | No | Saved schedule | Top-level schedule (`frequency`, `interval_hours` required for `hourly`, optional `weekday`, `hour`, `minute`) |
+| `update_schedule` | Body | object \| null | No | Saved schedule | Top-level schedule (`frequency`, optional `weekday`, `hour`, `minute`) |
 | `expected_revision` | Body | string \| null | No | `null` | Pass saved `revision` for optimistic concurrency control; returns `409` without modifying if execution inputs or scheduling settings changed (omitting skips the check) |
 | `updated_by` | Body | string \| null | No | Caller `user_id` | Audit user ID (≤ 255 Unicode chars) |
 
@@ -242,8 +240,6 @@ curl -X POST http://localhost:1933/api/v1/compile/config/update \
     },
     "task_first_create_time": 1770000000.0,
     "last_run_time": 1770003600.0,
-    "last_task_id": "cmp_0123456789abcdef",
-    "last_task_status": "completed",
     "last_triggered_slot": null,
     "next_triggered_slot": null
   }
@@ -297,8 +293,6 @@ curl "http://localhost:1933/api/v1/compile/configs?scope=user&limit=20" \
         },
         "task_first_create_time": 1770000000.0,
         "last_run_time": 1770003600.0,
-        "last_task_id": "cmp_0123456789abcdef",
-        "last_task_status": "completed",
         "last_triggered_slot": null,
         "next_triggered_slot": "2026-08-02T10:00+08:00",
         "owner_user_id": "alice",
@@ -366,14 +360,7 @@ curl "http://localhost:1933/api/v1/compile/runs?compile_name=research-summary&li
           "base_snapshot": null,
           "start_snapshot": "snap_001",
           "finish_snapshot": "snap_002",
-          "skill_snapshot_id": null,
-          "model_id": "deepseek-v4-1-flash-261017",
-          "token_usage": {
-            "input_tokens": 12000,
-            "output_tokens": 3000,
-            "cache_read_input_tokens": 8000,
-            "cache_creation_input_tokens": 2000
-          }
+          "skill_snapshot_id": "snap_skill_01"
         }
       }
     ],
@@ -443,11 +430,6 @@ curl "http://localhost:1933/api/v1/compile/runs/cmp_0123456789abcdef?compile_nam
 ```
 
 **Response fields**: `meta.trigger` (`initial` / `manual` / `scheduled`), `meta.mode` (`full` / `incremental`), `base_snapshot`, `start_snapshot`, `finish_snapshot`, `skill_snapshot_id` (`null` for new runs because Compile does not snapshot Skills, with saved values retained for older runs), and optional `noop_reason` (`empty_sources` / `no_changes`, paired with `result.completion_status: "noop"`). Failures and cancellations roll back `to` to `start_snapshot` without advancing the baseline. Retention: Compile keeps runs from the last 15 days or the latest 15 full-success runs per `compile_name` (plus the latest incremental baseline and in-progress runs); 5-minute cleanup reclaims only unreferenced Compile-created snapshots (one-off tasks reclaim only snapshots they created; manual user snapshots are never removed). Returns `404 NOT_FOUND` if missing or expired.
-
-**Model ID** When a run ends, the kernel saves the last nonempty model or endpoint ID reported by the Runtime in `meta.model_id`. Failed and cancelled runs can also include this field. Runs without a recorded ID omit it. The original `params.args` remain unchanged.
-
-**Token usage**: The optional `meta.token_usage` object records cumulative counts for the run, including input tokens (`input_tokens`), output tokens (`output_tokens`), cache reads (`cache_read_input_tokens`), and cache writes (`cache_creation_input_tokens`). Failed or cancelled runs may also include usage. Older runs and runs without usage data may omit this object. Individual counts may be `0` when the model does not report them.
-
 **SDK**: HTTP only.
 
 ### List Compile Run Outputs
@@ -699,10 +681,6 @@ curl -X POST http://localhost:1933/bot/v1/compile/cmp_0123456789abcdef/cancel \
 
 External HTTP endpoints implemented by the Agent Runtime service configured at `compile_api.base_url`. OpenViking invokes these routes with forwarded `X-API-Key`, `X-OpenViking-Account`, `X-OpenViking-User`, optional `X-OpenViking-Actor-Peer` / `X-Tt-Logid`, and optional `X-Gateway-Token` when `compile_api.gateway_token` is configured.
 
-Creation requires HTTP `202` and a nonempty `session_id`. Status, cancellation, and archival require HTTP `200`. A successful status request can report a failed task. Read the `status` field to determine the outcome.
-
-If creation or polling times out, returns an unexpected HTTP status or invalid response, or reports `failed`, the kernel stops polling and restores the target from its starting snapshot without advancing incremental progress. When a Compile task fails, both the Task and the run store the error code in `result.code`. On a user stop, the kernel attempts cancellation once for a known session and proceeds with local rollback even if Runtime returns `cancelling`.
-
 ### Create Runtime Task
 
 `POST /runtime/v1/tasks` · Auth: `Forwarded X-API-Key + optional X-Gateway-Token`
@@ -779,7 +757,7 @@ curl -X POST "$COMPILE_API_BASE_URL/runtime/v1/tasks/status" \
 }
 ```
 
-**Response fields**: `status` (`pending` / `running` / `cancelling` / `completed` / `failed` / `cancelled`), `stage` (`string`), `error` (`null`, string, or `{"code": "...", "message": "..."}`), `meta` (`object`), and `result` (`object | null`). Optional [`meta.token_usage`](#get-compile-run) shows cumulative token counts. The Runtime can report the session’s model or endpoint ID in `meta.model_id`.
+**Response fields**: `status` (`pending` / `running` / `cancelling` / `completed` / `failed` / `cancelled`), `stage` (`string`), `error` (`null`, string, or `{"code": "...", "message": "..."}`), `meta` (`object`), and `result` (`object | null`).
 **SDK**: Server-to-Runtime protocol (HTTP only).
 
 ### Cancel Runtime Task
@@ -822,7 +800,7 @@ curl -X POST "$COMPILE_API_BASE_URL/runtime/v1/tasks/cancel" \
 
 `POST /runtime/v1/tasks/archive` · Auth: `Forwarded X-API-Key + optional X-Gateway-Token`
 
-OpenViking attempts to archive a known session before committing or rolling back local changes. Archival failures leave the task outcome unchanged.
+Best-effort idempotent no-op called by OpenViking once a Runtime session reaches `completed`, `failed`, or `cancelled`. Failures do not alter the task's terminal state.
 
 **Parameters**
 
@@ -848,6 +826,122 @@ curl -X POST "$COMPILE_API_BASE_URL/runtime/v1/tasks/archive" \
 
 **Response fields**: Returns `200 OK` with `{}` without modifying or deleting the task.
 **SDK**: Server-to-Runtime protocol (HTTP only).
+
+## Compile Agent Execution Protocol
+
+When `bot.compile.agent_runner` is `http`, the compile Runtime sends each model-driven step to the agent runtime named by `bot.compile.agent_runner_url` instead of running the built-in agent loop. That service implements the three endpoints below: it receives one job and returns one result. The Runtime forwards the task's `X-API-Key`, `X-OpenViking-Account`, and `X-OpenViking-User`, plus optional `X-OpenViking-Actor-Peer` / `X-Tt-Logid`. Validation of the output, citation marker resolution and publication stay with the Runtime. When the Runtime must send extra headers to the OpenViking server, such as a credential a gateway requires, set them in `bot.ov_server.extra_headers`; they are added to every request it makes.
+
+### Create Agent Run
+
+`POST /agent/v1/runs` · Auth: `Forwarded task identity`
+
+Accepts one model-driven step and returns `202 Accepted` with a `run_id`. Repeated requests with the same `Idempotency-Key` must return the same `run_id` without running the job again.
+
+**Parameters**
+
+| Parameter | In | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| `Idempotency-Key` | Header | string | Yes | `—` | Task ID, stage, worker, attempt and sequence number joined by colons |
+| `task_id` | Body | string | Yes | `—` | Compile task ID |
+| `stage` | Body | string | Yes | `—` | Stage name, such as `map` or `page_plan` |
+| `worker` | Body | string | No | `null` | Worker name; a decision step has none |
+| `attempt_id` | Body | string | No | `null` | Identifier of the worker's current attempt |
+| `messages` | Body | array | Yes | `—` | The conversation so far, including earlier replies and corrections |
+| `files` | Body | object | Yes | `—` | Read-only inputs staged before the run: relative path to content |
+| `written` | Body | object | Yes | `{}` | Files written by earlier runs of the same job, supplied on a correction |
+| `output` | Body | string | No | `null` | Directory the agent may write to; `null` when only a reply is expected |
+| `max_iterations` | Body | integer | Yes | `—` | Turn limit |
+| `reads` | Body | array | Yes | `[]` | URIs the agent may read on demand: the Skill and the target |
+| `cite` | Body | object | No | `null` | Sources the output may cite with `[[sN]]` markers: number to `uri` and `label` |
+
+**Request**
+
+```bash
+curl -X POST "$AGENT_RUNNER_URL/agent/v1/runs" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your-key" \
+  -H "Idempotency-Key: cmp_0123456789abcdef:map:map-5:a1:1" \
+  -d '{
+    "task_id": "cmp_0123456789abcdef",
+    "stage": "map",
+    "worker": "map-5",
+    "attempt_id": "a1",
+    "messages": [
+      {"role": "system", "content": "Follow the Skill on the assigned materials..."},
+      {"role": "user", "content": "Process assignment.json and write the requested Markdown files."}
+    ],
+    "files": {"assignment.json": "{\"pages\": [...]}", "inputs/shard.md": "## Source 1 of 3: ..."},
+    "written": {},
+    "output": "__compile_staging__/drafts/a1/output",
+    "max_iterations": 70,
+    "reads": ["viking://agent/skills/llm-wiki", "viking://resources/research-wiki"],
+    "cite": {"1": {"uri": "viking://resources/research/a.md", "label": "A"}}
+  }'
+```
+
+**Response**
+
+```json
+{
+  "run_id": "run-123"
+}
+```
+
+**Response fields**: Returns `202 Accepted` with `run_id` (`string`). A request the service cannot accept returns `4xx` without starting the run.
+**SDK**: Runtime-to-agent-runtime protocol (HTTP only).
+
+### Get Agent Run Status
+
+`POST /agent/v1/runs/status`
+
+The Runtime polls this endpoint until `status` is no longer `running`. When completed, `files` holds the files the agent wrote under `output` (relative path to content), and `usage` uses the counter names of the built-in loop (`prompt_tokens`, `completion_tokens`, `total_tokens`, `cache_read_input_tokens`).
+
+**Parameters**
+
+| Parameter | In | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| `run_id` | Body | string | Yes | `—` | Identifier returned when the run was created |
+
+**Request**
+
+```bash
+curl -X POST "$AGENT_RUNNER_URL/agent/v1/runs/status" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your-key" \
+  -d '{"run_id": "run-123"}'
+```
+
+**Response**
+
+```json
+{
+  "status": "completed",
+  "text": "Wrote 3 pages.",
+  "files": {"concept/cache.md": "# Cache\n\n..."},
+  "usage": {"prompt_tokens": 1200, "completion_tokens": 300, "total_tokens": 1500, "cache_read_input_tokens": 0},
+  "error": null
+}
+```
+
+**Response fields**: `status` is `running`, `completed`, `failed` or `cancelled`. When `failed`, `error` is `{"code": "...", "message": "..."}`. The Runtime treats both `failed` and `cancelled` as a failed step.
+**SDK**: Runtime-to-agent-runtime protocol (HTTP only).
+
+### Cancel Agent Run
+
+`POST /agent/v1/runs/cancel`
+
+Called on a best-effort basis when the compile task is cancelled. The request body and response fields are the same as for getting the status.
+
+**Request**
+
+```bash
+curl -X POST "$AGENT_RUNNER_URL/agent/v1/runs/cancel" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: your-key" \
+  -d '{"run_id": "run-123"}'
+```
+
+**SDK**: Runtime-to-agent-runtime protocol (HTTP only).
 
 ## VikingBot Proxy API
 
