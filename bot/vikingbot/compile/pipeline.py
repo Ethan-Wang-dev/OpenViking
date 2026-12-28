@@ -478,7 +478,9 @@ class Pipeline:
             history = {}
             try:
                 for uri in data["historical_files"]:
-                    history[uri] = content_hash(await self.client.download_bytes(uri))
+                    history[uri] = content_hash(
+                        await retry_rate_limited(lambda u=uri: self.client.download_bytes(u))
+                    )
             except (OpenVikingError, httpx.TransportError, OSError):
                 fields["dependencies"] = "unverified"
             else:
@@ -839,7 +841,9 @@ class Pipeline:
 
             self.timestamp, self.time_unix = utc_now(), int(time.time())
             self.target_has_content = bool(
-                await retry_rate_limited(lambda: self.client.list_resources(self.target, node_limit=1))
+                await retry_rate_limited(
+                    lambda: self.client.list_resources(self.target, node_limit=1)
+                )
             )
             # Live source bodies can change without appearing in a snapshot diff.
             shards = await self.seed(batches, notices=notices)

@@ -1074,14 +1074,10 @@ class CompileLifecycle:
         """Reclaim snapshots left by terminal one-off Compile tasks."""
         by_account: dict[str, list[DeletedTask]] = {}
         for task in tasks:
-            if task.task_type == "compile" and (
-                task.start_snapshot or task.finish_snapshot
-            ):
+            if task.task_type == "compile" and (task.start_snapshot or task.finish_snapshot):
                 by_account.setdefault(task.account_id, []).append(task)
         for account_id, items in by_account.items():
-            keep_oids = await self._snapshot_cleanup.account_keep(
-                account_id, fresh=True
-            )
+            keep_oids = await self._snapshot_cleanup.account_keep(account_id, fresh=True)
             for task in items:
                 run = {
                     "task_id": task.task_id,
@@ -1152,10 +1148,8 @@ class CompileLifecycle:
                         or finished >= cutoff
                     ):
                         continue
-                    keep_ids, config_keep_oids = (
-                        await self._snapshot_cleanup.config_keep_for(
-                            account_id, owner_user_id, compile_name, cutoff
-                        )
+                    keep_ids, config_keep_oids = await self._snapshot_cleanup.config_keep_for(
+                        account_id, owner_user_id, compile_name, cutoff
                     )
                     if task_id in keep_ids:
                         continue
@@ -1171,9 +1165,7 @@ class CompileLifecycle:
                         )
                     if task is not None and task.task_type == "compile" and not task.is_terminal():
                         continue
-                    account_oids = await self._snapshot_cleanup.account_keep(
-                        account_id
-                    )
+                    account_oids = await self._snapshot_cleanup.account_keep(account_id)
                     if not await self._snapshot_cleanup.delete_run_snapshots(
                         account_id,
                         owner_user_id,
@@ -1669,13 +1661,43 @@ class CompileLifecycle:
                 return snapshot
             raise
 
+    @staticmethod
+    def _has_committed_waves(task: Any, snapshot: ExternalTaskSnapshot) -> bool:
+        """Return whether a multi-wave compile has already published at least one wave."""
+        for container in (snapshot.meta, getattr(task, "meta", None)):
+            if not isinstance(container, dict):
+                continue
+            pipeline = container.get("pipeline")
+            waves = pipeline.get("waves") if isinstance(pipeline, dict) else None
+            if not isinstance(waves, dict):
+                continue
+            total = waves.get("total")
+            completed = waves.get("completed")
+            if (
+                isinstance(total, int)
+                and total > 1
+                and isinstance(completed, int)
+                and completed >= 1
+            ):
+                return True
+        return False
+
     async def _finish_with_retries(
         self, task: Any, snapshot: ExternalTaskSnapshot
     ) -> ExternalTaskSnapshot:
         """Finalize the run, allowing submit failures to settle after lock retries."""
         name = self._compile_name(task)
         scope = (task.account_id, self._owner_user_id(task), name, task.task_id) if name else ()
-        skip_rollback = snapshot.stage == SUBMIT_EXHAUSTED and "external_task_id" not in task.auth
+        submit_failed_before_start = (
+            snapshot.stage == SUBMIT_EXHAUSTED and "external_task_id" not in task.auth
+        )
+        committed_waves = self._has_committed_waves(task, snapshot)
+        if committed_waves and snapshot.status in {"failed", "cancelled"}:
+            logger.info(
+                "Skipping compile target rollback because completed waves are already published",
+                extra={"task_id": task.task_id, "status": snapshot.status},
+            )
+        skip_rollback = submit_failed_before_start or committed_waves
         retries = task.meta.get("rollback_lock_retries", 0)
         if (
             not skip_rollback
@@ -1699,7 +1721,7 @@ class CompileLifecycle:
             except (LockAcquisitionError, ResourceBusyError, ValueError) as exc:
                 if not is_compile_lock_conflict(exc):
                     raise
-                if skip_rollback:
+                if submit_failed_before_start:
                     submission_delay = next(submission_retry_delays, None)
                     if submission_delay is None:
                         logger.warning(
