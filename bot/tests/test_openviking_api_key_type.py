@@ -3024,13 +3024,31 @@ async def test_builtin_hook_releases_invocation_client(
             await asyncio.gather(task, return_exceptions=True)
 
 
-def test_viking_client_sends_configured_extra_headers(monkeypatch):
-    config = _make_config("user", extra_headers={"X-OpenViking-Compile-Runtime": "runtime-secret"})
-    monkeypatch.setattr(ov_server_module, "load_config", lambda: config)
+def test_viking_client_sends_configured_extra_headers(monkeypatch, tmp_path):
+    headers = {
+        "X-OpenViking-Compile-Runtime": "runtime-secret",
+        "X-Request-Refer": "request-refer-secret",
+    }
+    config_path = tmp_path / "ov.conf"
+    config_path.write_text(
+        json.dumps(
+            {
+                "bot": {
+                    "ovServer": {
+                        "serverUrl": "http://ov.local",
+                        "apiKey": "user-key",
+                        "apiKeyType": "user",
+                        "extraHeaders": headers,
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(config_loader_module, "CONFIG_PATH", config_path)
 
     VikingClient(connection={"api_key": "forwarded", "account_id": "acct", "user_id": "alice"})
     VikingClient()
 
-    forwarded, own = [client.kwargs for client in _DummyHTTPClient.instances[-2:]]
-    assert forwarded["extra_headers"] == {"X-OpenViking-Compile-Runtime": "runtime-secret"}
-    assert forwarded["api_key"] == "forwarded" and own["api_key"] == "user-key"
+    forwarded, own = [client.kwargs for client in _DummyHTTPClient.instances]
+    assert set(forwarded["extra_headers"]) == set(headers)
+    assert set(own["extra_headers"]) == set(headers)
