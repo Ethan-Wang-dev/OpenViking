@@ -853,9 +853,12 @@ def save_config(
 
 
 def convert_keys(data: Any) -> Any:
-    """Convert camelCase keys to snake_case for Pydantic."""
+    """Convert camelCase keys to snake_case for Pydantic, preserving HTTP header names."""
     if isinstance(data, dict):
-        return {camel_to_snake(k): convert_keys(v) for k, v in data.items()}
+        return {
+            camel_to_snake(k): v if camel_to_snake(k) == "extra_headers" else convert_keys(v)
+            for k, v in data.items()
+        }
     if isinstance(data, list):
         return [convert_keys(item) for item in data]
     return data
