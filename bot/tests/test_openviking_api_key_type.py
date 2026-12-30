@@ -3050,5 +3050,5 @@ def test_viking_client_sends_configured_extra_headers(monkeypatch, tmp_path):
     VikingClient()
 
     forwarded, own = [client.kwargs for client in _DummyHTTPClient.instances]
-    assert set(forwarded["extra_headers"]) == set(headers)
-    assert set(own["extra_headers"]) == set(headers)
+    assert forwarded["extra_headers"] == headers
+    assert own["extra_headers"] == headers
